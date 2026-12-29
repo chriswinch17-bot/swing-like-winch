@@ -31,6 +31,11 @@ async function drop(col, id) {
 // ---- impact picture ----
 let flown = '';
 function impact(play) { const p = +$('sp').value, f = +$('sf').value; $('op').textContent = lr(p); $('of').textContent = lr(f); Scene.face($('impact'), p, f, S.hand === 'L'); topView($('hole'), p, f, play === true); }
+// The Swing button: hits the shot the sliders are set to.
+function hitShot() {
+  const p = +$('sp').value, f = +$('sf').value, name = G.shape(p * flip(), f * flip()); $('swing').closest('.desk').scrollIntoView({ block: innerWidth > 1060 ? 'nearest' : 'end', behavior: 'smooth' });
+  if (matchMedia('(prefers-reduced-motion:reduce)').matches) return impact(); $('hole').classList.add('flying'); const job = hitShot.n = (hitShot.n || 0) + 1; Scene.fly($('hole'), p, f, name).then(() => { if (job === hitShot.n) $('hole').classList.remove('flying'); });
+}
 function topView(el, p, f, play) { Scene.draw(el, p, f, G.shape(p * flip(), f * flip()), play); }
 function setSliders(p, f) { $('sp').value = p; $('sf').value = f; impact(true); }
 
@@ -389,8 +394,12 @@ function grade() {
   const el = $('grade'), dtl = $('view').value === 'dtl', P = V.phases; V.g = null; el.hidden = !V.m; $('mBall').textContent = V.ball ? 'Move the ball' : 'Mark the ball'; $('mBall').classList.toggle('go', !V.ball && dtl); $('mBall').classList.toggle('ghost', !!V.ball || !dtl); if (!V.m) return;
   const slow = P.hit - P.top > 0.6, g = G.grade(V.m, { view: $('view').value, slow }), need = !dtl ? '' : !V.ball ? 'I could not be sure which spot is the ball. Press Mark the ball, drag the ring onto it, and I will grade your swing.' : !g?.full ? 'The clubhead was not clear halfway down, so there is no grade yet. Press Fix the clubhead and drag the ring onto it.' : '';
   if (need || !g) { el.innerHTML = `<div class="talk"><img class="face" src="gus-face.webp" width="256" height="256" alt=""><p class="gneed say">${need || 'There is not enough to grade in this clip.'}</p></div>`; return; } V.g = g;
-  const an = /^[AF]/.test(g.letter) ? 'an' : 'a', plus = g.letter.replace('+', ' plus').replace('-', ' minus'), open = g.score >= 90 ? 'That is a swing you can trust.' : g.score >= 80 ? 'Good swing, with a little left on the table.' : g.score >= 70 ? 'There is a playable swing in there.' : 'We have work to do, and it is fixable.';
-  el.innerHTML = `<div class="say"><p><b>I give that swing ${an} ${plus}.</b> ${open}${g.fix ? ` Fix this first: ${g.fix.tip.toLowerCase()}.` : ' Every reading is in or near its good range.'}${g.best && g.best.id !== g.fix?.id ? ` What I like most is your ${g.best.name.toLowerCase()}.` : ''}</p></div><div class="gg"><img class="gus" src="gus.webp" width="537" height="1300" alt="Gus, your swing instructor"><div><strong class="gl">${g.letter}</strong><p class="gs">${g.score} out of 100</p></div></div><ul class="gp">${g.parts.map(p => `<li class="${p.score < 75 ? 'low' : ''}"><span>${p.name}</span><i aria-hidden="true"><u style="width:${p.score}%"></u></i><b>${p.score}</b></li>`).join('')}</ul>${slow ? '<p class="small" style="margin-top:10px">Tempo is not graded because this looks like slow motion.</p>' : ''}`;
+  const an = /^[AF]/.test(g.letter) ? 'an' : 'a', plus = g.letter.replace('+', ' plus').replace('-', ' minus'), open = g.score >= 90 ? 'That is a swing you can trust.' : g.score >= 80 ? 'Good swing, with a little left on the table.' : g.score >= 70 ? 'There is a playable swing in there.' : 'We have work to do, and it is fixable.', r = G.report(V.m, g);
+  const item = (q, i, bad) => `<li><h4>${bad && !i && r.work.length > 1 ? '<em>Start here</em>' : ''}${q.title}</h4><p>${q.note}</p>${bad ? `<p class="todo"><b>Try this:</b> ${q.todo}</p>` : ''}<p class="saw">${q.name}: ${q.value}</p></li>`;
+  el.innerHTML = `<h2>Gus Report Card</h2><div class="gg"><img class="gus" src="gus.webp" width="537" height="1300" alt="Gus, your swing instructor"><div><strong class="gl">${g.letter}</strong><p class="gs">${g.score} out of 100</p></div></div><div class="rc"><p class="open"><b>I give that swing ${an} ${plus}.</b> ${open}</p>
+    <h3 class="yes">What you did well</h3>${r.good.length ? `<ul>${r.good.map(q => item(q, 0, false)).join('')}</ul>` : '<p>Nothing landed in my target range this time. That happens, and it tells us where to start.</p>'}
+    <h3 class="no">What to improve</h3>${r.work.length ? `<ul>${r.work.map((q, i) => item(q, i, true)).join('')}</ul>${r.work.length > 1 ? '<p>Work on the first one only, then film again and we will see what changed.</p>' : ''}` : '<p>Every reading is in my target range. Swing it the same way again and see if it repeats.</p>'}
+    <p class="saw">I cannot see your clubface on video, so it is not part of this grade.${slow ? ' Tempo is left out because this looks like slow motion.' : ''}</p></div><details><summary>Score for each part</summary><ul class="gp">${g.parts.map(p => `<li class="${p.score < 75 ? 'low' : ''}"><span>${p.name}</span><i aria-hidden="true"><u style="width:${p.score}%"></u></i><b>${p.score}</b></li>`).join('')}</ul></details>`;
 }
 let looping = false; function loopOn(v) { looping = v; $('loop').setAttribute('aria-pressed', v); }
 $('loop').onclick = async () => { loopOn(!looping); if (!looping) return vid.pause(); await seekTo(V.phases.top - stepT * 2); vid.playbackRate = 0.25; vid.play().catch(() => loopOn(false)); };
@@ -666,7 +675,7 @@ function swings() { compare(); pairing(); pairList(); patterns(); const gs = S.s
 document.addEventListener('click', e => { const d = e.target.dataset?.del; if (d) { const [c, i] = d.split('/'); drop(c, i); } });
 function render() { $('hand').value = S.hand; $('gate')?._tee?.(); drawLive(); numbers(); plan(); swings(); }
 function route() { const t = ['numbers', 'video', 'plan'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'numbers'; for (const k of ['numbers', 'live', 'video', 'plan']) $('v-' + k).hidden = k !== t; document.querySelectorAll('nav a').forEach(a => a.hash === '#' + t ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')); vid.pause(); if (t !== 'video') fixStop(); if (t !== 'live') stopLive(); render(); scrollTo(0, 0); }
-addEventListener('hashchange', route); $('sp').oninput = $('sf').oninput = () => impact(); $('reset').onclick = () => setSliders(avg.path * flip(), avg.face * flip()); $('fs').onchange = $('fc').onchange = numbers;
+addEventListener('hashchange', route); $('sp').oninput = $('sf').oninput = () => impact(); $('swing').onclick = hitShot; $('reset').onclick = () => setSliders(avg.path * flip(), avg.face * flip()); $('fs').onchange = $('fc').onchange = numbers;
 const ro = new ResizeObserver(() => { if (avg && !$('v-numbers').hidden) { scatter(chosen()); trend(); } }); ro.observe($('scatter'));
 const rh = new ResizeObserver(() => { if (!$('v-numbers').hidden) impact(); if (!$('v-live').hidden) drawLive(); }); rh.observe($('hole')); rh.observe($('lImpact'));
 const rc = new ResizeObserver(() => { if (V?.cv && !$("v-video").hidden) charts(); if (!$('v-video').hidden) patterns(); }); rc.observe($('patBox')); rc.observe($("deep"));

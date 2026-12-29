@@ -269,7 +269,7 @@ const Golf = (() => {
     const back = phases.top - phases.start, down = phases.hit - phases.top;
     if (back > 0 && down > 0) { const r = back / down;
       out.push({ id: 'tempo', name: 'Tempo', value: r.toFixed(1) + ' to 1', raw: r, ok: r >= 2.3 && r <= 3.9, g: [1, 6, 2.3, 3.9],
-        note: (r < 2.3 ? 'The downswing starts in a hurry compared with the backswing. That often throws the club outside.' : r > 3.9 ? 'Long backswing compared with the downswing. Check the start mark first.' : 'Close to the usual 3 to 1 rhythm.') + ' Ignore this one if part of the clip is in slow motion.' }); }
+        note: (r < 2.3 ? 'Your backswing is quick compared with your downswing. That makes it hard to set the club at the top before you start down.' : r > 3.9 ? 'Long backswing compared with the downswing. Check the start mark first.' : 'Close to the usual 3 to 1 rhythm.') + ' Ignore this one if part of the clip is in slow motion.' }); }
     if (view === 'dtl') {
       const hipsA = mid(A.lm[23], A.lm[24]), hipsI = mid(I.lm[23], I.lm[24]);
       const s = ball ? (Math.sign(ball.x - hipsA.x) || 1) : (Math.sign(grip(A.lm).x - hipsA.x) || 1);
@@ -284,7 +284,7 @@ const Golf = (() => {
         const useClub = c && Math.abs(c.t - phases.half) <= step * 1.6, e = L.elev(useClub ? c : gh);
         const where = e > L.high + 3 ? 'Above' : e < L.low - 3 ? 'Below' : 'In the slot';
         out.push({ id: 'slot', name: useClub ? 'Clubhead halfway down' : 'Hands halfway down', value: where, raw: e, ok: where === 'In the slot', g: [L.low - 25, L.high + 25, L.low - 3, L.high + 3],
-          note: (where === 'Above' ? 'Steeper than the slot, which matches an out to in path.' : where === 'Below' ? 'Under the slot. Common when overcorrecting, and it can leave the face open and blocked right.' : 'Between the shaft line and the shoulder line from setup.')
+          note: (where === 'Above' ? 'Steeper than the slot, which matches an out to in path.' : where === 'Below' ? 'Under the slot. Common when overcorrecting, and it can leave the face open and blocked right.' : 'Halfway down, it sits between the shaft line and the shoulder line from your setup.')
             + (useClub ? '' : ' Tap the clubhead near halfway down for a truer reading.') });
       }
       // Shaft angle coming down against going back, at the same hand height: this is shallowing.
@@ -293,12 +293,12 @@ const Golf = (() => {
       if (dn != null && bk != null) { const d = dn - bk; out.push({ id: 'shallow', name: 'Shaft, down against back', value: way(d), raw: d, ok: d <= 3, g: [-30, 30, -30, 3],
         note: d > 3 ? 'The shaft gets steeper on the way down. That is the opposite of dropping into the slot.' : 'The shaft holds or flattens on the way down, which is the move that finds the slot.' }); }
       if (dn != null && st != null) { const d = dn - st; out.push({ id: 'plane', name: 'Shaft halfway down, against setup', value: way(d), raw: d, ok: d <= 10 && d >= -20, g: [-35, 35, -20, 10],
-        note: d > 10 ? 'Much steeper than your setup angle, so the club wants to cut across the ball.' : d < -20 ? 'Much flatter than setup. The club can get stuck behind you.' : 'Close to the angle you started with.' }); }
+        note: d > 10 ? 'Much steeper than your setup angle, so the club wants to cut across the ball.' : d < -20 ? 'Much flatter than setup. The club can get stuck behind you.' : 'Within a good range of the angle you started with.' }); }
       const push = s * (hipsI.x - hipsA.x) / T, up = lean(A.lm, s) - lean(I.lm, s);
       out.push({ id: 'hips', name: 'Hips toward the ball', value: (push * 100).toFixed(0) + '% of torso', raw: push, ok: push < 0.12, g: [-0.2, 0.35, -0.2, 0.12],
         note: push >= 0.12 ? 'Your hips move in and take away the space the club needs to drop into the slot.' : 'You keep your space through impact.' });
       out.push({ id: 'posture', name: 'Posture change at impact', value: Math.abs(up).toFixed(0) + '° ' + (up >= 0 ? 'more upright' : 'more bent'), raw: up, ok: up < 10, g: [-15, 30, -15, 10],
-        note: up >= 10 ? 'You are standing up through the ball, which tends to leave the face open.' : 'Spine angle is well kept.' });
+        note: up >= 10 ? 'You are standing up through the ball, which tends to leave the face open.' : 'You stay close enough to the spine angle you started with.' });
     } else {
       const s = hand === 'L' ? -1 : 1, headA = A.lm[0], headI = I.lm[0], away = Math.sign(A.lm[hand === 'L' ? 12 : 11].x - A.lm[hand === 'L' ? 11 : 12].x) || s;
       const h = away * (headI.x - headA.x) / T, hip = away * (mid(I.lm[23], I.lm[24]).x - mid(A.lm[23], A.lm[24]).x) / T;
@@ -313,10 +313,22 @@ const Golf = (() => {
   // Weights lean toward what causes a slice: where the clubhead comes down counts most.
   const WEIGHT = { slot: 30, hands: 15, shallow: 15, plane: 10, hips: 10, posture: 10, tempo: 10, head: 45, shift: 45 };
   const TIP = { slot: 'Get the clubhead down into the slot', hands: 'Drop your hands closer to you on the way down', shallow: 'Let the shaft flatten as you start down', plane: 'Match the shaft to its setup angle halfway down', hips: 'Keep your hips back from the ball', posture: 'Hold your forward bend through impact', tempo: 'Smooth out the start of the downswing', head: 'Keep your head behind the ball', shift: 'Move your hips toward the target first' };
+  // Too low is a different fault from too high, so it needs different advice.
+  const LOW = { slot: 'Swing down a little less from the inside', plane: 'Keep the club out in front of you coming down', tempo: 'Take your time going back, then let the downswing build' }, HIGH = { tempo: 'Check the takeaway mark, then try a shorter backswing' };
+  const side = q => q.raw < q.g[2] ? -1 : q.raw > q.g[3] ? 1 : 0, tipFor = q => (side(q) < 0 ? LOW[q.id] : side(q) > 0 ? HIGH[q.id] : '') || TIP[q.id];
+  // The report card: each reading as something done well or something to work on, with what to do about it.
+  const GOOD = { slot: 'Your club finds the slot', hands: 'Your hands stay in close', shallow: 'You keep the shaft from steepening', plane: 'Your shaft comes down on a good angle', hips: 'You keep your space', posture: 'You stay in your posture', tempo: 'Good rhythm', head: 'You stay behind the ball', shift: 'Your hips lead' };
+  const BAD = { slot: ['You come down under the slot', 'You come down over the slot'], hands: ['', 'Your hands move out toward the ball'], shallow: ['', 'The shaft steepens coming down'], plane: ['The club gets too flat', 'The club is steeper than your setup'], hips: ['', 'Your hips crowd the ball'], posture: ['', 'You stand up through impact'], tempo: ['Your backswing is rushed', 'The backswing is long for your downswing'], head: ['', 'Your head slides ahead'], shift: ['Your hips stall', ''] };
+  const DO = { slot: ['Feel your chest keep turning so the club does not get stuck behind you.', 'From the top, let your arms drop before your shoulders turn. Feel the club fall behind your hands.'], hands: ['', 'Feel your hands drop toward your trail pocket before you turn through.'], shallow: ['', 'Pause at the top, then feel the clubhead fall behind you while the handle comes down.'], plane: ['Keep your trail elbow in front of your hip instead of behind it.', 'Rehearse to halfway down and stop. The shaft should sit close to where it was at setup.'], hips: ['', 'Set up with your backside just touching a chair or your bag, and keep touching it through the hit.'], posture: ['', 'Keep your chest pointed at the ball until after you hit it.'], tempo: ['Count one, two, three going back and one coming down.', 'Check that the takeaway mark is right first. If it is, make a shorter backswing.'], head: ['', 'Feel your nose stay behind the ball until it is gone.'], shift: ['Press into your lead foot before your arms start down.', ''] };
+  function report(m, g) {
+    const by = Object.fromEntries(g.parts.map(p => [p.id, p])), good = [], work = [];
+    for (const q of m) { const p = by[q.id]; if (!p) continue; const s = side(q), note = q.note.replace(' Ignore this one if part of the clip is in slow motion.', '').replace(' Tap the clubhead near halfway down for a truer reading.', ''), w = p.w * (s ? 100 - p.score : p.score), row = { id: q.id, name: q.name, value: q.value, note, score: p.score, w }; if (s) work.push({ ...row, title: BAD[q.id][s < 0 ? 0 : 1], todo: DO[q.id][s < 0 ? 0 : 1] }); else good.push({ ...row, title: GOOD[q.id] }); }
+    const o = (a, b) => b.w - a.w; return { good: good.sort(o), work: work.sort(o) };
+  }
   function points(m) { const [a, b, lo, hi] = m.g, v = m.raw; if (v >= lo && v <= hi) { const room = Math.min(lo > a ? v - lo : 1e9, hi < b ? hi - v : 1e9); return Math.round(90 + 10 * Math.min(1, room / ((hi - lo) * 0.25))); } const edge = v < lo ? lo - a : b - hi, off = v < lo ? lo - v : v - hi; return Math.round(Math.max(20, 75 - 60 * Math.min(1, off / (edge || 1)))); }
   const letter = n => { const L = n >= 90 ? 'A' : n >= 80 ? 'B' : n >= 70 ? 'C' : n >= 60 ? 'D' : 'F'; if (L === 'F') return L; const r = n >= 100 ? 9 : n % 10; return L + (r >= 7 && L !== 'A' ? '+' : r < 3 ? '-' : ''); };
   function grade(m, { slow = false, view = 'dtl' } = {}) {
-    const parts = m.filter(q => WEIGHT[q.id] && !(slow && q.id === 'tempo')).map(q => ({ id: q.id, name: q.name, value: q.value, w: WEIGHT[q.id], score: points(q), tip: TIP[q.id] })); if (!parts.length) return null;
+    const parts = m.filter(q => WEIGHT[q.id] && !(slow && q.id === 'tempo')).map(q => ({ id: q.id, name: q.name, value: q.value, w: WEIGHT[q.id], score: points(q), tip: tipFor(q) })); if (!parts.length) return null;
     const W = parts.reduce((s, q) => s + q.w, 0), score = Math.round(parts.reduce((s, q) => s + q.w * q.score, 0) / W), club = m.some(q => q.id === 'slot' && /^Clubhead/.test(q.name)), lost = q => q.w * (100 - q.score);
     const worst = [...parts].sort((a, b) => lost(b) - lost(a))[0], best = [...parts].sort((a, b) => b.score * b.w - a.score * a.w)[0];
     return { score, letter: letter(score), parts, fix: worst.score < 90 ? worst : null, best: best.score >= 90 ? best : null, full: view === 'dtl' && club };
@@ -354,6 +366,6 @@ const Golf = (() => {
     const n = all.length, bad = q => q.id !== 'grade' && (q.y === 'curve' ? q.r > 0 : q.r < 0), found = out.filter(q => bad(q) && n >= 8 && q.t >= 2.3 && Math.abs(q.gap) >= 1).sort((a, b) => b.t - a.t)[0] || null, g = out.find(q => q.id === 'grade' && q.y === 'curve');
     return { n, all, found, firm: !!found && n >= 15 && found.t >= 3.2, grade: g && n >= 12 ? (g.r < 0 && g.t >= 2.3 ? 'yes' : 'no') : null };
   }
-  return { clubRank, byClub, sameHit, suggest, explain, pattern, curveAt, grade, points, letter, checkRead, sameShot, changed, liveCue, covered, num, parseTable, parseSync, syncId, clean, stats, diagnose, shape, GOAL, within, grip, mid, torso, smoothGrip, findPhases, slotLines, ideal, measure, curves, pack, unpack, BONES, nearest, mean };
+  return { report, clubRank, byClub, sameHit, suggest, explain, pattern, curveAt, grade, points, letter, checkRead, sameShot, changed, liveCue, covered, num, parseTable, parseSync, syncId, clean, stats, diagnose, shape, GOAL, within, grip, mid, torso, smoothGrip, findPhases, slotLines, ideal, measure, curves, pack, unpack, BONES, nearest, mean };
 })();
 if (typeof module !== 'undefined') module.exports = Golf;

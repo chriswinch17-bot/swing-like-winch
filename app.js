@@ -226,15 +226,31 @@ const vid = $('vid'), ov = $('ov'), PH = [['start', 'Takeaway'], ['top', 'Top'],
 let V = null, lmk = null, busy = false, stepT = 1 / 30, url;
 function openVideo(f) {
   if (V?.mode && !busy) mode(null);
-  if (!f) return; if (busy) return say('I am still reading the last one. Give me a moment.'); if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(f); vid.src = url + '#t=0.001'; vid.load(); V = { frames: [], phases: null, ball: null, club: [], auto: [], seen: [], mode: null, order: [], date: today(), film: null, pair: null }; { const me = V; filmTime(f).then(t => { if (V !== me || !t) return; me.film = t; me.date = dayOf(t); pairing(); }); }
-  $('v-video').classList.remove('fresh'); pairSaved = null; pairKey = ''; delete $('pair').dataset.change; delete $('pair').dataset.ses; $('drop').hidden = true; $('fit').hidden = $('vctl').hidden = $('vtools').hidden = false; $('setup').open = true; $('grade').hidden = $('after').hidden = $('layers').hidden = $('loop').hidden = $('vkey').hidden = $('deep').hidden = $('fixBox').hidden = $('cmpBox').hidden = true; fixStop(); loopOn(false); $('ans').textContent = ''; $('pnote').textContent = 'Opening your video'; onStage(true); $('track').disabled = true; drawPhases(); tracker().catch(() => {}); toStage();
+  if (!f) return; if (busy) return say('I am still reading the last one. Give me a moment.'); V = { frames: [], phases: null, ball: null, club: [], auto: [], seen: [], mode: null, order: [], date: today(), film: null, pair: null }; { const me = V; filmTime(f).then(t => { if (V !== me || !t) return; me.film = t; me.date = dayOf(t); pairing(); }); }
+  $('v-video').classList.remove('fresh'); pairSaved = null; pairKey = ''; delete $('pair').dataset.change; delete $('pair').dataset.ses; $('drop').hidden = true; $('fit').hidden = $('vctl').hidden = $('vtools').hidden = false; $('setup').open = true; $('grade').hidden = $('after').hidden = $('layers').hidden = $('loop').hidden = $('vkey').hidden = $('deep').hidden = $('fixBox').hidden = $('cmpBox').hidden = true; fixStop(); loopOn(false); $('ans').textContent = ''; $('pnote').textContent = 'Opening your video'; onStage(true); $('track').disabled = true; drawPhases(); tracker().catch(() => {}); toStage(); load(f, 0);
+}
+// Phones hand over videos in different ways, so one failure is not the end: open the file as it is, then a fresh copy labelled
+// as each kind of video. Only when all of those fail does Gus say so.
+let opening = null, nudge;
+async function load(f, n) {
+  const me = V, job = opening = { f, n, me }; clearTimeout(nudge); let blob = f;
+  if (n) { $('pnote').textContent = 'Trying another way to open it'; if (f.size > 900e6) return cannot('big'); try { f.copy ??= await f.arrayBuffer(); } catch (e) { return job === opening && cannot('read'); } if (job !== opening) return; blob = new Blob([f.copy], { type: ['', 'video/mp4', 'video/quicktime'][n] }); }
+  if (!f.size) return cannot('read'); if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(blob); vid.src = url; vid.load();
+  // Some phones wait for a play before showing a picture, for example in Low Power Mode.
+  nudge = setTimeout(() => { if (job === opening && vid.readyState < 2 && !vid.error) vid.play().then(() => vid.pause()).catch(() => {}); }, 1500);
+}
+function ready() { if (busy || !V || !vid.videoWidth) return; if (opening) { opening.f.copy = null; opening = null; clearTimeout(nudge); $('pnote').textContent = ''; onStage(false); $('track').disabled = false; } }
+function cannot(why) {
+  const e = vid.error, code = e ? ` (video error ${e.code})` : ''; opening = null; clearTimeout(nudge); $('pnote').textContent = ''; onStage(false); $('fit').hidden = $('vctl').hidden = $('vtools').hidden = true; $('drop').hidden = false; $('v-video').classList.add('fresh'); const el = $('vbad'); el.hidden = false;
+  el.textContent = why === 'read' ? 'Your phone did not hand over that video. It may still be in iCloud. Open it in Photos, wait for it to play all the way through, then choose it again.' : why === 'big' ? 'That video is too large to open here. In Photos, trim it to just the swing, save it as a new clip, and choose that one.' : `That video would not open${code}. In Photos, press Edit, trim it to just the swing, save it as a new clip, and choose that one.`;
+  requestAnimationFrame(() => el.scrollIntoView({ block: 'center' }));
 }
 // Progress sits on the video itself, so it stays in view on a phone.
 function onStage(on) { const p = $('pwrap'); p.classList.toggle('over', on); on ? $('stage').append(p) : $('vtools').insertBefore(p, $('after')); }
 function toStage() { if (innerWidth <= 760) requestAnimationFrame(() => $('stage').scrollIntoView({ block: 'start' })); }
-vid.onloadeddata = () => { if (busy) return; $('pnote').textContent = ''; onStage(false); $('track').disabled = false; };
-$('vf').onchange = $('vf2').onchange = e => { openVideo(e.target.files[0]); e.target.value = ''; };
-vid.onerror = () => { if (!vid.src) return; onStage(false); $('fit').hidden = $('vctl').hidden = $('vtools').hidden = true; $('drop').hidden = false; $('v-video').classList.add('fresh'); say('This browser cannot play that video. On iPhone, set Camera, Formats to Most Compatible, or open this page in Safari.'); };
+vid.onloadeddata = ready; vid.addEventListener('seeked', ready);
+for (const k of ['vf', 'vf2']) { $(k).onclick = e => { e.target.value = ''; }; $(k).onchange = e => { $('vbad').hidden = true; openVideo(e.target.files[0]); }; } // cleared on the next press, since some phones drop the file if it is cleared at once
+vid.onerror = () => { if (!opening || !vid.src || !vid.error) return; const { f, n } = opening; n < 2 ? load(f, n + 1) : cannot('play'); };
 vid.onloadedmetadata = () => { $('seek').max = vid.duration; ov.width = vid.videoWidth; ov.height = vid.videoHeight; seekTo(0.001); };
 function seekTo(t) { return new Promise(r => { t = Math.max(0, Math.min((vid.duration || 0) - 0.001, t)); const to = setTimeout(r, 1500); vid.addEventListener('seeked', () => { clearTimeout(to); r(); }, { once: true }); vid.currentTime = t; }); }
 vid.ontimeupdate = vid.onseeked = () => { if (busy) return; $('seek').value = vid.currentTime; $('time').textContent = vid.currentTime.toFixed(2) + ' s'; draw(); };
@@ -369,7 +385,9 @@ $('hand').onchange = async () => { S.hand = $('hand').value; if (V && (!V.ball |
 
 // ---- club, pictures, graphs ----
 // Your taps win over what the app found in the same frame.
-const clubs = () => [...V.auto.filter(c => c.ok && !V.club.some(p => Math.abs(p.t - c.t) < stepT / 2)), ...V.club].sort((a, b) => a.t - b.t);
+// Halfway down matters most for the grade, so if the clubhead was not plainly seen there, the closest estimate stands in.
+const halfGuess = () => { const h = V.phases?.half, near = l => l.filter(c => Math.abs(c.t - h) <= stepT * 1.6).sort((a, b) => Math.abs(a.t - h) - Math.abs(b.t - h))[0]; return h == null || near(V.club) || near(V.auto.filter(c => c.ok)) ? null : near(V.auto.filter(c => c.est)) || null; };
+const clubs = () => { const g = halfGuess(); return [...V.auto.filter(c => (c.ok || c === g) && !V.club.some(p => Math.abs(p.t - c.t) < stepT / 2)), ...V.club].sort((a, b) => a.t - b.t); };
 // Everything worth drawing: seen, estimated and tapped.
 const trail = () => [...V.auto.filter(c => (c.ok || c.est) && !V.club.some(p => Math.abs(p.t - c.t) < stepT / 2)), ...V.club.map(p => ({ ...p, ok: true }))].sort((a, b) => a.t - b.t);
 let clubJob = 0;
@@ -389,17 +407,17 @@ function quality() {
   const tips = []; if (down < 12) tips.push(n && n < 50 ? 'Film at 120 or 240 frames a second, using your phone\'s slow motion setting, for a much sharper downswing.' : 'There are few pictures of the downswing, so its fastest part is estimated.'); if (sure < 0.7) tips.push('More light and a plain background would help the app see the club.'); if (V.auto.filter(c => c.out).length > 3) tips.unshift('The club leaves the picture near the top. Step the camera back so there is a club length of space above your hands.'); if (held > 0.3) tips.push('The camera moved. Prop the phone up next time.');
   return `Swing found. ${n ? `Filmed at ${n} frames a second, read at ${use}` : `Read at ${use} frames a second`}, with ${down} pictures of the downswing. ${tips[0] || 'That is a good film to measure from.'}`;
 }
-function clubNote() { const ball = V.ball && V.ballAuto ? 'I found the ball myself and put a white ring on it. If that is wrong, press Move the ball. ' : ''; const all = V.auto.length, n = V.auto.filter(c => c.ok).length, e = V.auto.filter(c => c.est && !c.out).length; return ball + (!n ? 'The clubhead could not be found in this light. Press Fix the clubhead and drag the ring onto it.' : `Clubhead seen in ${n} of ${all} frames${e ? ` and estimated in ${e} more, shown dotted` : ''}. If the ring is off, press Fix the clubhead.`); }
+function clubNote() { const ball = V.ball && V.ballAuto ? 'I found the ball myself and put a white ring on it. If that is wrong, press Move the ball. ' : ''; const all = V.auto.length, n = V.auto.filter(c => c.ok).length, e = V.auto.filter(c => c.est && !c.out).length; return ball + (!n ? 'The club was hard to see on this film, so its path is estimated. If the ring is off, press Fix the clubhead.' : `Clubhead seen in ${n} of ${all} frames${e ? ` and estimated in ${e} more, shown dotted` : ''}. If the ring is off, press Fix the clubhead.`); }
 function grade() {
   const el = $('grade'), dtl = $('view').value === 'dtl', P = V.phases; V.g = null; el.hidden = !V.m; $('mBall').textContent = V.ball ? 'Move the ball' : 'Mark the ball'; $('mBall').classList.toggle('go', !V.ball && dtl); $('mBall').classList.toggle('ghost', !!V.ball || !dtl); if (!V.m) return;
-  const slow = P.hit - P.top > 0.6, g = G.grade(V.m, { view: $('view').value, slow }), need = !dtl ? '' : !V.ball ? 'I could not be sure which spot is the ball. Press Mark the ball, drag the ring onto it, and I will grade your swing.' : !g?.full ? 'The clubhead was not clear halfway down, so there is no grade yet. Press Fix the clubhead and drag the ring onto it.' : '';
+  const slow = P.hit - P.top > 0.6, g = G.grade(V.m, { view: $('view').value, slow }), need = !dtl ? '' : !V.ball ? 'I could not be sure which spot is the ball. Press Mark the ball, drag the ring onto it, and I will grade your swing.' : '', guess = dtl && (halfGuess() || !g?.full);
   if (need || !g) { el.innerHTML = `<div class="talk"><img class="face" src="gus-face.webp" width="256" height="256" alt=""><p class="gneed say">${need || 'There is not enough to grade in this clip.'}</p></div>`; return; } V.g = g;
   const an = /^[AF]/.test(g.letter) ? 'an' : 'a', plus = g.letter.replace('+', ' plus').replace('-', ' minus'), open = g.score >= 90 ? 'That is a swing you can trust.' : g.score >= 80 ? 'Good swing, with a little left on the table.' : g.score >= 70 ? 'There is a playable swing in there.' : 'We have work to do, and it is fixable.', r = G.report(V.m, g);
   const item = (q, i, bad) => `<li><h4>${bad && !i && r.work.length > 1 ? '<em>Start here</em>' : ''}${q.title}</h4><p>${q.note}</p>${bad ? `<p class="todo"><b>Try this:</b> ${q.todo}</p>` : ''}<p class="saw">${q.name}: ${q.value}</p></li>`;
   el.innerHTML = `<h2>Gus Report Card</h2><div class="gg"><img class="gus" src="gus.webp" width="537" height="1300" alt="Gus, your swing instructor"><div><strong class="gl">${g.letter}</strong><p class="gs">${g.score} out of 100</p></div></div><div class="rc"><p class="open"><b>I give that swing ${an} ${plus}.</b> ${open}</p>
     <h3 class="yes">What you did well</h3>${r.good.length ? `<ul>${r.good.map(q => item(q, 0, false)).join('')}</ul>` : '<p>Nothing landed in my target range this time. That happens, and it tells us where to start.</p>'}
     <h3 class="no">What to improve</h3>${r.work.length ? `<ul>${r.work.map((q, i) => item(q, i, true)).join('')}</ul>${r.work.length > 1 ? '<p>Work on the first one only, then film again and we will see what changed.</p>' : ''}` : '<p>Every reading is in my target range. Swing it the same way again and see if it repeats.</p>'}
-    <p class="saw">I cannot see your clubface on video, so it is not part of this grade.${slow ? ' Tempo is left out because this looks like slow motion.' : ''}</p></div><details><summary>Score for each part</summary><ul class="gp">${g.parts.map(p => `<li class="${p.score < 75 ? 'low' : ''}"><span>${p.name}</span><i aria-hidden="true"><u style="width:${p.score}%"></u></i><b>${p.score}</b></li>`).join('')}</ul></details>`;
+    <p class="saw">${guess ? 'The club moved fast halfway down, so I used my closest estimate of it there. If the ring looks off, press Fix the clubhead. ' : ''}I cannot see your clubface on video, so it is not part of this grade.${slow ? ' Tempo is left out because this looks like slow motion.' : ''}</p></div><details><summary>Score for each part</summary><ul class="gp">${g.parts.map(p => `<li class="${p.score < 75 ? 'low' : ''}"><span>${p.name}</span><i aria-hidden="true"><u style="width:${p.score}%"></u></i><b>${p.score}</b></li>`).join('')}</ul></details>`;
 }
 let looping = false; function loopOn(v) { looping = v; $('loop').setAttribute('aria-pressed', v); }
 $('loop').onclick = async () => { loopOn(!looping); if (!looping) return vid.pause(); await seekTo(V.phases.top - stepT * 2); vid.playbackRate = 0.25; vid.play().catch(() => loopOn(false)); };

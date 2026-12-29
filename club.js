@@ -4,6 +4,7 @@
 const Club = (() => {
   const curve = (typeof Golf !== 'undefined' ? Golf : require('./golf.js')).curveAt;
   const A = 180, STEP = 2 * Math.PI / A, KEEP = 44, USE = 26, SURE = 0.92, MAYBE = 0.72;
+  const K = { past: 0.9, armW: 0.45, edgeR: 0.22, edgeHead: 0.35, far: 1.5, rot: 1, slow: 0.5, near: 0.3, armA: 0.35, down: 0.4, hang: 0.7, pull: 1.2, trust: 0.15, tip: 1 }; // weights, set by scoring against marked frames
   const gap = (a, b) => Math.abs(((a - b) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI), clamp = v => v < 0 ? 0 : v > 1 ? 1 : v;
   function background(gray) { steady(gray); const { img } = gray;
     const n = img[0].length, bg = new Uint8Array(n), dev = new Uint8Array(n), idx = [], m = Math.min(21, img.length); for (let i = 0; i < m; i++) idx.push(Math.floor(i * (img.length - 1) / Math.max(1, m - 1)));
@@ -37,21 +38,26 @@ const Club = (() => {
         const r = r0 + i * dr, x = g.x + c * r, y = g.y + s * r; if (px(x, y) < 0) continue;
         let head = 0, inn = 0; for (const z of [hr, hr * 2]) { const [i1, n1] = box(S, w, h, x, y, z), [i2, n2] = box(S, w, h, x, y, z * 2.6), a1 = i1 / n1, q = clamp(a1 - (i2 - i1) / Math.max(1, n2 - n1) * 1.1); if (q > head) { head = q; inn = a1; } } if (mask[(y | 0) * w + (x | 0)]) { head *= 0.5; inn *= 0.4; }
         let past = 0, m = 0; for (let j = i + Math.ceil(hr * 1.6 / dr); j < Math.min(N, i + Math.ceil(T * 0.3 / dr)); j++) { past += line[j]; m++; } past = m ? past / m : 0;
-        let v = run[i] * 0.75 + head * 0.7 + inn * 0.12 - past * 0.5 + 0.6 * Math.min(1, run[i] * (i + 1) * dr / T / 1.3) - 0.45 * clamp((0.42 * T - r) / (0.2 * T)); for (const e of arms) if (r < e.r * 1.1 && gap(a * STEP, e.a) < 0.3) v *= 0.45;
+        let v = run[i] * 0.75 + head * 0.7 + inn * 0.12 - past * K.past + 0.6 * Math.min(1, run[i] * (i + 1) * dr / T / 1.3) - 0.45 * clamp((0.42 * T - r) / (0.2 * T)) - K.near * clamp(1 - r / (0.9 * T)); for (const e of arms) if (r < e.r * 1.1 && gap(a * STEP, e.a) < (e.w || 0.3)) v *= e.f ?? 0.45;
         if (mask[(y | 0) * w + (x | 0)]) v *= 0.82;
         for (const e of joints) if ((x - e.x) ** 2 + (y - e.y) ** 2 < T * T * 0.05) v -= 0.45;
-        all.push({ x, y, v, on: !!mask[(y | 0) * w + (x | 0)], edge: Math.min(x, y, w - x, h - y) < T * 0.1 });
+        all.push({ x, y, v, on: !!mask[(y | 0) * w + (x | 0)], edge: Math.min(x, y, w - x, h - y) < T * 0.1 || (head < K.edgeHead && line[i] > 0.12 && px(x + c * T * K.edgeR, y + s * T * K.edgeR) < 0) });
       }
     }
-    all.sort((p, q) => q.v - p.v); const out = [], near = (T * 0.12) ** 2; for (const p of all) { if (out.length >= KEEP) break; if (!out.some(q => (q.x - p.x) ** 2 + (q.y - p.y) ** 2 < near)) out.push(p); } return out;
+    all.sort((p, q) => q.v - p.v); const out = [], near = (T * 0.12) ** 2; for (const p of all) { if (out.length >= KEEP) break; if (!out.some(q => (q.x - p.x) ** 2 + (q.y - p.y) ** 2 < near)) out.push(p); }
+    // The line ends where the shaft meets the head. Slide to the middle of the moving patch around and beyond that point.
+    if (K.tip) for (const p of out) { const ux = p.x - g.x, uy = p.y - g.y, L = Math.hypot(ux, uy) || 1, c = ux / L, s = uy / L, R = T * 0.17, cx = p.x + c * T * 0.07, cy = p.y + s * T * 0.07; let m = 0, mx = 0, my = 0; for (let y = Math.max(0, Math.ceil(cy - R)); y <= Math.min(h - 1, cy + R); y++) for (let x = Math.max(0, Math.ceil(cx - R)); x <= Math.min(w - 1, cx + R); x++) { const q = y * w + x; if (mask[q] || (x - cx) ** 2 + (y - cy) ** 2 > R * R || (x - p.x) * c + (y - p.y) * s < -T * 0.03) continue; const v = clamp((Math.abs(im[q] - bg[q]) - 6 - dev[q]) / 24); m += v; mx += v * x; my += v * y; }
+      if (m > (T * 0.055) ** 2) { p.hx = mx / m; p.hy = my / m; } }
+    return out;
   }
 
   // The slow part, done once for each video.
   async function look({ frames, gray, phases, grip, torso }, tick) {
     const from = Math.max(0, frames.findIndex(f => f.t >= phases.start - 0.001) - 4), dt = frames.length > 1 ? frames[1].t - frames[0].t : 0.033, last = frames.findIndex(f => f.t >= phases.hit - 0.001), to = Math.min(frames.length - 1, (last < 0 ? frames.length - 1 : last) + Math.max(9, Math.round(0.16 / dt))); if (to <= from) return [];
     const still = background(gray), k = gray.k, sizes = frames.slice(from, to + 1).map(f => torso(f.lm)).sort((a, b) => a - b), T = sizes[sizes.length >> 1] || 1, out = [];
-    for (let i = from; i <= to; i++) { if (tick && (i - from) % 4 === 0) await tick((i - from) / (to - from)); const own = frames[i].lm, ox = (gray.x || 0) + gray.s[i][0] / k, oy = (gray.y || 0) + gray.s[i][1] / k, lm = own.map(p => ({ x: p.x - ox, y: p.y - oy, v: p.v })), g = grip(lm), arms = [13, 14].map(e => ({ a: Math.atan2(lm[e].y - g.y, lm[e].x - g.x), r: Math.hypot(lm[e].x - g.x, lm[e].y - g.y) * k }));
-      out.push({ t: frames[i].t, i, g: grip(own), T, c: places(gray.img[i], still, gray.w, gray.h, { x: g.x * k, y: g.y * k }, T * k, arms, [11, 12, 13, 14].map(e => ({ x: lm[e].x * k, y: lm[e].y * k })), bodyMask(lm, k, T * k, gray.w, gray.h)).map(p => ({ x: p.x / k + ox, y: p.y / k + oy, v: p.v, on: p.on, edge: p.edge })) }); }
+    for (let i = from; i <= to; i++) { if (tick && (i - from) % 4 === 0) await tick((i - from) / (to - from)); const own = frames[i].lm, ox = (gray.x || 0) + gray.s[i][0] / k, oy = (gray.y || 0) + gray.s[i][1] / k, lm = own.map(p => ({ x: p.x - ox, y: p.y - oy, v: p.v })), g = grip(lm), arms = [[13], [14], [11, 1], [12, 1]].map(([e, shoulder]) => { const a = Math.atan2(lm[e].y - g.y, lm[e].x - g.x), r = Math.hypot(lm[e].x - g.x, lm[e].y - g.y) * k; return shoulder ? { a, r: r * 0.8, w: K.armA, f: K.armW } : { a, r }; });
+      const high = g.y < (lm[11].y + lm[12].y) / 2; // with the hands above the shoulders the club cannot hang straight down
+      out.push({ t: frames[i].t, i, g: grip(own), T, high, c: places(gray.img[i], still, gray.w, gray.h, { x: g.x * k, y: g.y * k }, T * k, arms, [11, 12, 13, 14].map(e => ({ x: lm[e].x * k, y: lm[e].y * k })), bodyMask(lm, k, T * k, gray.w, gray.h)).map(p => ({ x: p.x / k + ox, y: p.y / k + oy, v: p.v, on: p.on, edge: p.edge, ...(p.hx != null && { hx: p.hx / k + ox, hy: p.hy / k + oy }) })) }); }
     out.still = still; out.gray = gray;
     return out;
   }
@@ -59,21 +65,41 @@ const Club = (() => {
   // The quick part, repeated whenever a tap or the ball adds something known.
   function solve(seen, { taps = [], ball = null, phases } = {}) {
     const n = seen.length; if (n < 4) return []; const T = seen[0].T, step = seen[1].t - seen[0].t, reach = ball ? Math.hypot(ball.x - seen[0].g.x, ball.y - seen[0].g.y) || 1 : 1;
-    const C = seen.map(o => { const tap = taps.find(p => Math.abs(p.t - o.t) < step / 2); if (tap) return [{ x: tap.x, y: tap.y, v: 3, tap: true }]; let c = o.c;
-      if (phases && phases.hit > phases.half) { const late = (o.t - phases.half) / (phases.hit - phases.half); if (late > 0.45 && late < 1.4) c = c.map(p => { const up = (o.g.y - p.y) / (Math.hypot(p.x - o.g.x, p.y - o.g.y) || 1); return up > -0.1 ? { ...p, v: p.v - Math.min(1, (up + 0.1) * 2) * clamp((late - 0.45) * 4) } : p; }); } // by then the club points down
-      if (ball && phases) { const edge = o.t <= phases.start - step * 1.5 ? 1 : o.t > phases.half + step ? 0.6 : 0; c = c.map(p => ({ ...p, v: p.v + (edge ? 0.6 * edge * Math.exp(-((Math.hypot(p.x - ball.x, p.y - ball.y) / T / 0.35) ** 2)) : 0) - 0.8 * clamp((Math.hypot(p.x - o.g.x, p.y - o.g.y) / reach - 1.5) * 5) })); } c = [...c].sort((a, b) => b.v - a.v).slice(0, USE); return c.length ? c : [{ x: o.g.x, y: o.g.y, v: 0 }]; });
+    const C = seen.map(o => { const tap = taps.find(p => Math.abs(p.t - o.t) < step / 2); if (tap) return [{ x: tap.x, y: tap.y, v: 3, tap: true }]; let c = o.high ? o.c.map(p => { const dn = (p.y - o.g.y) / (Math.hypot(p.x - o.g.x, p.y - o.g.y) || 1); return dn > 0.45 ? { ...p, v: p.v - K.hang * clamp((dn - 0.45) * 4) } : p; }) : o.c;
+      if (phases && phases.hit > phases.half) { const late = (o.t - phases.half) / (phases.hit - phases.half); if (late > 0.45 && late < 1.4) c = c.map(p => { const up = (o.g.y - p.y) / (Math.hypot(p.x - o.g.x, p.y - o.g.y) || 1); return up > -0.1 ? { ...p, v: p.v - K.down * Math.min(1, (up + 0.1) * 2) * clamp((late - 0.45) * 4) } : p; }); } // by then the club points down
+      if (ball && phases) { const edge = o.t <= phases.start - step * 1.5 ? 1 : o.t > phases.half + step ? 0.6 : 0; c = c.map(p => ({ ...p, v: p.v + (edge ? 0.6 * edge * Math.exp(-((Math.hypot(p.x - ball.x, p.y - ball.y) / T / 0.35) ** 2)) : 0) - 0.8 * clamp((Math.hypot(p.x - o.g.x, p.y - o.g.y) / reach - K.far) * 5) })); } c = [...c].sort((a, b) => b.v - a.v).slice(0, USE); return c.length ? c : [{ x: o.g.x, y: o.g.y, v: 0 }]; });
     if (ball && phases) { // somewhere after halfway down the clubhead has to pass the ball: hold the clearest such frame
       let hold = null; C.forEach((c, i) => { if (seen[i].t > phases.half + step * 0.5) for (const p of c) if (Math.hypot(p.x - ball.x, p.y - ball.y) < T * 0.45 && (!hold || p.v > hold.p.v)) hold = { p, i }; }); if (hold && hold.p.v > 0.8) C[hold.i] = [{ ...hold.p, held: true }]; }
     const firm = Math.max(1, Math.min(2.2, 0.0333 / step)), quick = phases ? Math.max(0.3, Math.min(1, seen.filter(o => o.t >= phases.top && o.t <= phases.hit).length / 14)) : 1;
     const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) / T, bend = (a, b, c) => Math.hypot(a.x - 2 * b.x + c.x, a.y - 2 * b.y + c.y) / T;
+    // The club turns about the hands, so a steady turn counts as smooth motion just as a straight line does.
+    const polar = C.map((c, i) => c.map(p => ({ a: Math.atan2(p.y - seen[i].g.y, p.x - seen[i].g.x), r: Math.hypot(p.x - seen[i].g.x, p.y - seen[i].g.y) / T }))), wrap = a => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
+    const turn = (i, a, b, c) => { const A = polar[i - 2][a], B = polar[i - 1][b], D = polar[i][c]; if (Math.min(A.r, B.r, D.r) < 0.45) return 9; const w1 = wrap(B.a - A.a), w2 = wrap(D.a - B.a); return Math.hypot((w2 - w1) * (B.r + D.r) / 2, D.r - 2 * B.r + A.r) + 0.08 * K.rot; };
+    const jerk = (i, a, b, c) => { const v = bend(C[i - 2][a], C[i - 1][b], C[i][c]); return K.rot ? Math.min(v, turn(i, a, b, c)) : v; };
     let cost = C[1].map(b => C[0].map(a => a.v + b.v - d(a, b) * 0.15)); const back = [];
-    for (let i = 2; i < n; i++) { const nx = [], bk = []; for (let c = 0; c < C[i].length; c++) { nx.push([]); bk.push([]); for (let b = 0; b < C[i - 1].length; b++) { let best = -1e9, at = 0; for (let a = 0; a < C[i - 2].length; a++) { const v = cost[b][a] - Math.min(1.6, bend(C[i - 2][a], C[i - 1][b], C[i][c]) * firm * (phases && seen[i].t > phases.top ? 0.75 * quick : 0.75)); if (v > best) { best = v; at = a; } } nx[c][b] = best + C[i][c].v - d(C[i - 1][b], C[i][c]) * 0.15; bk[c][b] = at; } } cost = nx; back.push(bk); }
+    for (let i = 2; i < n; i++) { const nx = [], bk = []; for (let c = 0; c < C[i].length; c++) { nx.push([]); bk.push([]); for (let b = 0; b < C[i - 1].length; b++) { let best = -1e9, at = 0; for (let a = 0; a < C[i - 2].length; a++) { const v = cost[b][a] - Math.min(1.6, jerk(i, a, b, c) * firm * (phases && seen[i].t > phases.top ? K.slow * quick : K.slow)); if (v > best) { best = v; at = a; } } nx[c][b] = best + C[i][c].v - d(C[i - 1][b], C[i][c]) * 0.15; bk[c][b] = at; } } cost = nx; back.push(bk); }
     let c = 0, b = 0, best = -1e9; cost.forEach((r, i) => r.forEach((v, j) => { if (v > best) { best = v; c = i; b = j; } })); const path = [c, b]; for (let i = n - 1; i >= 2; i--) { const a = back[i - 2][c][b]; path.push(a); c = b; b = a; } path.reverse();
     const p = path.map((q, i) => ({ t: seen[i].t, i: seen[i].i, g: seen[i].g, T, ...C[i][q] }));
-    p.forEach((q, i) => { const a = p[i - 1], z = p[i + 1], j = a && z ? bend(a, q, z) : 0; const fast = phases && q.t > phases.top, lim = fast ? 1.1 / quick * 1.3 : 1.1; q.ok = !!q.tap || !!q.held || (q.v >= (q.on ? 1.35 : SURE) && !q.edge && j < lim); q.out = !!q.edge && !q.ok; q.est = !q.ok && q.v >= MAYBE && j < lim; });
+    p.forEach((q, i) => { const a = p[i - 1], z = p[i + 1], j = a && z ? (i > 1 || i < n - 1 ? jerk(i + 1, path[i - 1], path[i], path[i + 1]) : bend(a, q, z)) : 0; const fast = phases && q.t > phases.top, lim = fast ? 1.1 / quick * 1.3 : 1.1; q.ok = !!q.tap || !!q.held || (q.v >= (q.on ? 1.35 : SURE) && !q.edge && j < lim); q.out = !!q.edge && !q.ok; q.est = !q.ok && q.v >= MAYBE && j < lim; });
     p.forEach((q, i) => { if (q.ok && !q.tap && !p[i - 1]?.ok && !p[i + 1]?.ok) q.lone = true; }); p.forEach(q => { if (q.lone) { q.ok = false; q.est = true; } });
+    p.forEach(q => { if (q.hx != null && !q.tap && (q.ok || q.est)) { q.x = q.hx; q.y = q.hy; } });
     const byHands = q => !q.tap && !q.held && Math.hypot(q.x - q.g.x, q.y - q.g.y) < T * 0.3; p.forEach(q => { if (byHands(q)) q.ok = q.est = false; }); // too close to tell club from hands: say nothing
-    const end = p.findIndex(q => q.held); return finish(fill(end > 0 ? p.slice(0, end + 1) : p, Math.max(7, Math.round(0.12 / step))), seen);
+    const end = p.findIndex(q => q.held); return rough(finish(fill(end > 0 ? p.slice(0, end + 1) : p, Math.max(7, Math.round(0.12 / step))), seen), seen, C, phases, ball);
+  }
+  // Whatever is still blank on the way down gets a closest guess: turn the club evenly between the nearest places it was
+  // seen (the ball counts, since the clubhead reaches it at impact), then move to a likely spot in the picture close by.
+  function rough(p, seen, C, phases, ball) {
+    if (!phases || !p.length) return p; const T = p[0].T, wrap = a => a - 2 * Math.PI * Math.round(a / (2 * Math.PI)), know = p.map((q, i) => ({ q, i })).filter(e => e.q.ok || e.q.tap || (e.q.est && !e.q.bridge && e.q.v > 0.9)), from = phases.top - (phases.hit - phases.top) * 0.25, back = know.filter(e => e.q.t > phases.start && e.q.t < phases.top).map(e => e.q);
+    // From above the hands to below them the club always travels behind the golfer, never over the front.
+    const side = ball ? Math.sign(ball.x - p[0].g.x) || 1 : 0, arc = (a, z) => { const d = wrap(z - a); if (!side || Math.sin(z) < 0.3 || Math.sin(a) > 0.2) return d; const b = side > 0 ? Math.PI : 0, on = e => { const u = wrap(b - a), k = u * e > 0 ? Math.abs(u) : 2 * Math.PI - Math.abs(u); return k <= Math.abs(e); }; return on(d) ? d : d - Math.sign(d) * 2 * Math.PI; };
+    const hit = ball && { t: phases.hit, a: null }; p.forEach((q, i) => { if (q.ok || q.est || q.t < phases.top || q.t > phases.hit + 0.02) return;
+      // If the club was lost near the top, start from where it was in the backswing with the hands at this height.
+      const a = know.filter(e => e.i < i && e.q.t >= from).at(-1)?.q, twin = a ? null : back.filter(b => Math.abs(b.g.y - q.g.y) < T * 0.5).sort((m, n) => Math.abs(m.g.y - q.g.y) - Math.abs(n.g.y - q.g.y))[0], z = know.find(e => e.i > i)?.q || (hit && hit.t > q.t ? { t: hit.t, a: Math.atan2(ball.y - q.g.y, ball.x - q.g.x), r: Math.hypot(ball.x - q.g.x, ball.y - q.g.y) } : null); let at = null;
+      if (a && z) { const u = (q.t - a.t) / (z.t - a.t), all = arc(a.a, z.a), was = know.filter(e => e.q.t < a.t && e.q.t >= a.t - 0.07).at(0)?.q, w = was && Math.min(was.r, a.r) > T * 0.6 ? wrap(a.a - was.a) / (a.t - was.t) * (z.t - a.t) / (all || 1) : 0.6, k0 = Math.max(0.2, Math.min(1.8, w)), an = a.a + all * (k0 * u + (1 - k0) * u * u), r = a.r + (z.r - a.r) * u; at = { x: q.g.x + r * Math.cos(an), y: q.g.y + r * Math.sin(an) }; }
+      else if (twin) at = { x: q.g.x + twin.r * Math.cos(twin.a), y: q.g.y + twin.r * Math.sin(twin.a) };
+      let best = null; for (const c of C[i]) { const off = at ? Math.hypot(c.x - at.x, c.y - at.y) / T : 0; if (off > 0.7) continue; const v = c.v - off * K.pull; if (!best || v > best.v) best = { x: c.hx ?? c.x, y: c.hy ?? c.y, v }; }
+      const pick = best && (!at || best.v > K.trust) ? best : at; if (!pick) return; q.x = pick.x; q.y = pick.y; q.est = q.rough = true; q.out = false; q.shaft = null; q.a = Math.atan2(q.y - q.g.y, q.x - q.g.x); q.r = Math.hypot(q.x - q.g.x, q.y - q.g.y); });
+    return p;
   }
   // Short gaps are bridged by a smooth curve and marked as estimates. Longer ones stay empty.
   function fill(p, most) {

@@ -402,7 +402,8 @@ const rounded = p => p.length < 3 ? p : p.flatMap((b, i) => { const c = p[i + 1]
 let clubJob = 0;
 async function findClub() { // slow: looks at every frame once
   const job = ++clubJob, me = V; let seen = [];
-  try { seen = await Club.look({ frames: V.frames, gray: V.gray, phases: { ...V.phases }, grip: G.grip, torso: G.torso }, f => { $('pnote').textContent = `Finding the clubhead, ${Math.round(f * 100)}%`; return new Promise(r => setTimeout(r)); }); } catch (e) { console.error(e); }
+  const finder = typeof Finder !== 'undefined' && await Finder.load() ? Finder : null; // without it the older rules still work
+  try { seen = await Club.look({ frames: V.frames, gray: V.gray, phases: { ...V.phases }, grip: G.grip, torso: G.torso, finder }, f => { $('pnote').textContent = `Finding the clubhead, ${Math.round(f * 100)}%`; return new Promise(r => setTimeout(r)); }); } catch (e) { console.error(e); }
   if (V !== me || job !== clubJob) return; $('pnote').textContent = ''; V.seen = seen; solveClub(); findBall();
 }
 function solveClub() { // quick: repeated after each tap

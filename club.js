@@ -4,7 +4,7 @@
 const Club = (() => {
   const curve = (typeof Golf !== 'undefined' ? Golf : require('./golf.js')).curveAt;
   const A = 180, STEP = 2 * Math.PI / A, KEEP = 44, USE = 26, SURE = 0.92, MAYBE = 0.72;
-  const K = { past: 0.9, armW: 0.45, edgeR: 0.22, edgeHead: 0.35, far: 1.5, rot: 1, slow: 0.5, near: 0.3, armA: 0.35, down: 0.4, hang: 0.7, pull: 1.2, trust: 0.15, tip: 1, ghost: 0.3, front: 0.6, blur: 0.95, loose: 0.85, we: 0.15, wr: 0.08, wb: 0.6, tb: 0.03, td: 0.045, cut: 0.2 }; // weights, set by scoring against marked frames
+  const K = { past: 0.9, armW: 0.45, edgeR: 0.22, edgeHead: 0.35, far: 1.5, rot: 1, slow: 0.5, near: 0.3, armA: 0.35, down: 0.4, hang: 0.7, pull: 1.2, trust: 0.15, tip: 1, ghost: 0.3, front: 0.6, blur: 0.95, loose: 0.85, we: 0.15, wr: 0.08, wb: 0.6, fa: 0.3, fg: 0.7, fb: 0.7, sp: 0.5, sv: 0.75, tb: 0.03, td: 0.045, cut: 0.2 }; // weights, set by scoring against marked frames
   const gap = (a, b) => Math.abs(((a - b) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI), clamp = v => v < 0 ? 0 : v > 1 ? 1 : v;
   function background(gray) { steady(gray); const { img } = gray;
     const n = img[0].length, bg = new Uint8Array(n), dev = new Uint8Array(n), idx = [], m = Math.min(21, img.length); for (let i = 0; i < m; i++) idx.push(Math.floor(i * (img.length - 1) / Math.max(1, m - 1)));
@@ -55,20 +55,28 @@ const Club = (() => {
   }
 
   // The slow part, done once for each video.
-  async function look({ frames, gray, phases, grip, torso }, tick) {
+  async function look({ frames, gray, phases, grip, torso, finder = null }, tick) {
     const from = Math.max(0, frames.findIndex(f => f.t >= phases.start - 0.001) - 4), dt = frames.length > 1 ? frames[1].t - frames[0].t : 0.033, last = frames.findIndex(f => f.t >= phases.hit - 0.001), to = Math.min(frames.length - 1, (last < 0 ? frames.length - 1 : last) + Math.max(9, Math.round(0.16 / dt))); if (to <= from) return [];
-    const still = background(gray), k = gray.k, sizes = frames.slice(from, to + 1).map(f => torso(f.lm)).sort((a, b) => a - b), T = sizes[sizes.length >> 1] || 1, out = [];
-    for (let i = from; i <= to; i++) { if (tick && (i - from) % 4 === 0) await tick((i - from) / (to - from)); const own = frames[i].lm, ox = (gray.x || 0) + gray.s[i][0] / k, oy = (gray.y || 0) + gray.s[i][1] / k, lm = own.map(p => ({ x: p.x - ox, y: p.y - oy, v: p.v })), g = grip(lm), arms = [[13], [14], [11, 1], [12, 1]].map(([e, shoulder]) => { const a = Math.atan2(lm[e].y - g.y, lm[e].x - g.x), r = Math.hypot(lm[e].x - g.x, lm[e].y - g.y) * k; return shoulder ? { a, r: r * 0.8, w: K.armA, f: K.armW } : { a, r }; });
+    const still = background(gray), k = gray.k, sizes = frames.slice(from, to + 1).map(f => torso(f.lm)).sort((a, b) => a - b), T = sizes[sizes.length >> 1] || 1, out = [], skip = to - from > 110 ? 2 : 1; // in slow motion every second picture is plenty for the slower, trained part
+    for (let i = from; i <= to; i++) { if (tick && (finder || (i - from) % 4 === 0)) await tick((i - from) / (to - from)); const own = frames[i].lm, ox = (gray.x || 0) + gray.s[i][0] / k, oy = (gray.y || 0) + gray.s[i][1] / k, lm = own.map(p => ({ x: p.x - ox, y: p.y - oy, v: p.v })), g = grip(lm), arms = [[13], [14], [11, 1], [12, 1]].map(([e, shoulder]) => { const a = Math.atan2(lm[e].y - g.y, lm[e].x - g.x), r = Math.hypot(lm[e].x - g.x, lm[e].y - g.y) * k; return shoulder ? { a, r: r * 0.8, w: K.armA, f: K.armW } : { a, r }; });
       const high = g.y < (lm[11].y + lm[12].y) / 2; // with the hands above the shoulders the club cannot hang straight down
-      out.push({ t: frames[i].t, i, g: grip(own), T, high, c: places(gray.img[i], still, gray.w, gray.h, { x: g.x * k, y: g.y * k }, T * k, arms, [11, 12, 13, 14].map(e => ({ x: lm[e].x * k, y: lm[e].y * k })), bodyMask(lm, k, T * k, gray.w, gray.h)).map(p => ({ x: p.x / k + ox, y: p.y / k + oy, v: p.v, on: p.on, edge: p.edge, ...(p.hx != null && { hx: p.hx / k + ox, hy: p.hy / k + oy }) })) }); }
+      const spots = finder && (i - from) % skip === 0 ? finder.look(gray, still, i, g.x * k, g.y * k, T * k).spots.map(p => ({ x: p.x / k + ox, y: p.y / k + oy, p: p.p })) : null;
+      out.push({ t: frames[i].t, i, g: grip(own), T, high, spots, c: places(gray.img[i], still, gray.w, gray.h, { x: g.x * k, y: g.y * k }, T * k, arms, [11, 12, 13, 14].map(e => ({ x: lm[e].x * k, y: lm[e].y * k })), bodyMask(lm, k, T * k, gray.w, gray.h)).map(p => ({ x: p.x / k + ox, y: p.y / k + oy, v: p.v, on: p.on, edge: p.edge, ...(p.hx != null && { hx: p.hx / k + ox, hy: p.hy / k + oy }) })) }); }
     out.still = still; out.gray = gray;
     return out;
   }
 
+  // What the trained finder says joins what the picture rules say: a place both like gains,
+  // and a place only the finder saw is added.
+  function blend(o, T) {
+    if (!o.spots) return o.c;
+    const c = o.c.map(p => { let b = 0; for (const s of o.spots) b = Math.max(b, s.p * Math.exp(-((Math.hypot((p.hx ?? p.x) - s.x, (p.hy ?? p.y) - s.y) / T / 0.16) ** 2))); return { ...p, v: p.v + K.fb * b, sp: b }; });
+    return c.concat(o.spots.map(s => ({ x: s.x, y: s.y, v: K.fa + K.fg * s.p, sp: s.p, found: true })));
+  }
   // The quick part, repeated whenever a tap or the ball adds something known.
   function solve(seen, { taps = [], ball = null, phases } = {}) {
     const n = seen.length; if (n < 4) return []; const T = seen[0].T, step = seen[1].t - seen[0].t, reach = ball ? Math.hypot(ball.x - seen[0].g.x, ball.y - seen[0].g.y) || 1 : 1;
-    const C = seen.map(o => { const tap = taps.find(p => Math.abs(p.t - o.t) < step / 2); if (tap) return [{ x: tap.x, y: tap.y, v: 3, tap: true }]; let c = o.high ? o.c.map(p => { const dn = (p.y - o.g.y) / (Math.hypot(p.x - o.g.x, p.y - o.g.y) || 1); return dn > 0.45 ? { ...p, v: p.v - K.hang * clamp((dn - 0.45) * 4) } : p; }) : o.c;
+    const C = seen.map(o => { const tap = taps.find(p => Math.abs(p.t - o.t) < step / 2); if (tap) return [{ x: tap.x, y: tap.y, v: 3, tap: true }]; let c = blend(o, T); c = o.high ? c.map(p => { const dn = (p.y - o.g.y) / (Math.hypot(p.x - o.g.x, p.y - o.g.y) || 1); return dn > 0.45 ? { ...p, v: p.v - K.hang * clamp((dn - 0.45) * 4) } : p; }) : c;
       if (phases && phases.hit > phases.half) { const late = (o.t - phases.half) / (phases.hit - phases.half); if (late > 0.45 && late < 1.4) c = c.map(p => { const up = (o.g.y - p.y) / (Math.hypot(p.x - o.g.x, p.y - o.g.y) || 1); return up > -0.1 ? { ...p, v: p.v - K.down * Math.min(1, (up + 0.1) * 2) * clamp((late - 0.45) * 4) } : p; }); } // by then the club points down
       // Filmed from behind, the club goes back and comes down behind the golfer. Anything out in front above the hands is the head or an arm.
       if (K.front && ball && phases && Math.abs(ball.x - seen[0].g.x) > T * 0.35) { const s = Math.sign(ball.x - seen[0].g.x), u = (o.t - phases.top) / (phases.hit - phases.top), b = (o.t - phases.start) / (phases.top - phases.start), on = clamp((u - 0.25) * 5) * (u < 1 ? 1 : 0) + (b > 0.1 && b < 0.6 ? 1 : 0); if (on) c = c.map(p => { const f = (p.x - o.g.x) * s / T, up = (o.g.y - p.y) / T; return f > 0 && up > -0.3 ? { ...p, v: p.v - K.front * on * clamp(f * 4) * clamp((up + 0.3) * 4) } : p; }); }
@@ -77,7 +85,7 @@ const Club = (() => {
       let hold = null; C.forEach((c, i) => { if (seen[i].t > phases.half + step * 0.5) for (const p of c) if (Math.hypot(p.x - ball.x, p.y - ball.y) < T * 0.45 && (!hold || p.v > hold.p.v)) hold = { p, i }; }); if (hold && hold.p.v > 0.8) C[hold.i] = [{ ...hold.p, held: true }]; }
     // A blurred or hidden club leaves no reading. Let the path cross such a picture through an unseen spot, at a cost, rather than
     // drop the clear readings on either side of it.
-    if (K.ghost && phases) { const len = ball ? reach : T * 1.7; C.forEach((c, i) => { if (c[0].tap || c[0].held || seen[i].t < phases.start || seen[i].t > phases.hit) return; for (let a = 0; a < 16; a++) for (const u of [0.55, 0.95]) c.push({ x: seen[i].g.x + len * u * Math.cos(a * Math.PI / 8), y: seen[i].g.y + len * u * Math.sin(a * Math.PI / 8), v: K.ghost, ghost: true }); }); }
+    if (K.ghost && phases) { const len = ball ? reach : T * 1.7; C.forEach((c, i) => { if (c[0].tap || c[0].held || (seen[i].spots?.[0]?.p || 0) > 0.6 || seen[i].t < phases.start || seen[i].t > phases.hit) return; for (let a = 0; a < 16; a++) for (const u of [0.55, 0.95]) c.push({ x: seen[i].g.x + len * u * Math.cos(a * Math.PI / 8), y: seen[i].g.y + len * u * Math.sin(a * Math.PI / 8), v: K.ghost, ghost: true }); }); }
     const firm = Math.max(1, Math.min(2.2, 0.0333 / step)), quick = phases ? Math.max(0.3, Math.min(1, seen.filter(o => o.t >= phases.top && o.t <= phases.hit).length / 14)) : 1;
     const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) / T, bend = (a, b, c) => Math.hypot(a.x - 2 * b.x + c.x, a.y - 2 * b.y + c.y) / T;
     // The club turns about the hands, so a steady turn counts as smooth motion just as a straight line does.
@@ -85,10 +93,10 @@ const Club = (() => {
     const turn = (i, a, b, c) => { const A = polar[i - 2][a], B = polar[i - 1][b], D = polar[i][c]; if (Math.min(A.r, B.r, D.r) < 0.45) return 9; const w1 = wrap(B.a - A.a), w2 = wrap(D.a - B.a); return Math.hypot((w2 - w1) * (B.r + D.r) / 2, D.r - 2 * B.r + A.r) + 0.08 * K.rot; };
     const jerk = (i, a, b, c) => { const v = bend(C[i - 2][a], C[i - 1][b], C[i][c]); return K.rot ? Math.min(v, turn(i, a, b, c)) : v; };
     let cost = C[1].map(b => C[0].map(a => a.v + b.v - d(a, b) * 0.15)); const back = [];
-    for (let i = 2; i < n; i++) { const nx = [], bk = []; for (let c = 0; c < C[i].length; c++) { nx.push([]); bk.push([]); for (let b = 0; b < C[i - 1].length; b++) { let best = -1e9, at = 0; for (let a = 0; a < C[i - 2].length; a++) { const v = cost[b][a] - Math.min(1.6, jerk(i, a, b, c) * firm * (phases && seen[i].t > phases.top ? K.slow * quick : K.slow)); if (v > best) { best = v; at = a; } } nx[c][b] = best + C[i][c].v - d(C[i - 1][b], C[i][c]) * 0.15; bk[c][b] = at; } } cost = nx; back.push(bk); }
+    for (let i = 2; i < n; i++) { const nx = [], bk = []; for (let c = 0; c < C[i].length; c++) { nx.push([]); bk.push([]); for (let b = 0; b < C[i - 1].length; b++) { let best = -1e9, at = 0; for (let a = 0; a < C[i - 2].length; a++) { if (cost[b][a] <= best) continue; const v = cost[b][a] - Math.min(1.6, jerk(i, a, b, c) * firm * (phases && seen[i].t > phases.top ? K.slow * quick : K.slow)); if (v > best) { best = v; at = a; } } nx[c][b] = best + C[i][c].v - d(C[i - 1][b], C[i][c]) * 0.15; bk[c][b] = at; } } cost = nx; back.push(bk); }
     let c = 0, b = 0, best = -1e9; cost.forEach((r, i) => r.forEach((v, j) => { if (v > best) { best = v; c = i; b = j; } })); const path = [c, b]; for (let i = n - 1; i >= 2; i--) { const a = back[i - 2][c][b]; path.push(a); c = b; b = a; } path.reverse();
     const p = path.map((q, i) => ({ t: seen[i].t, i: seen[i].i, g: seen[i].g, T, ...C[i][q] }));
-    p.forEach((q, i) => { const a = p[i - 1], z = p[i + 1], j = a && z ? (i > 1 || i < n - 1 ? jerk(i + 1, path[i - 1], path[i], path[i + 1]) : bend(a, q, z)) : 0; const fast = phases && q.t > phases.top, lim = fast ? 1.1 / quick * 1.3 : 1.1; q.ok = !!q.tap || !!q.held || (q.v >= (q.on ? 1.35 : SURE) && !q.edge && j < lim); q.out = !!q.edge && !q.ok; q.est = !q.ok && q.v >= MAYBE && j < lim; });
+    p.forEach((q, i) => { const a = p[i - 1], z = p[i + 1], j = a && z ? (i > 1 || i < n - 1 ? jerk(i + 1, path[i - 1], path[i], path[i + 1]) : bend(a, q, z)) : 0; const fast = phases && q.t > phases.top, lim = (fast ? 1.1 / quick * 1.3 : 1.1) * (q.sp > K.sp ? 4 : 1); q.ok = !!q.tap || !!q.held || (q.v >= (q.sp > K.sp ? K.sv : q.on ? 1.35 : SURE) && !q.edge && j < lim); q.out = !!q.edge && !q.ok; q.est = !q.ok && q.v >= MAYBE && j < lim; });
     p.forEach((q, i) => { if (q.ok && !q.tap && !p[i - 1]?.ok && !p[i + 1]?.ok) q.lone = true; }); p.forEach(q => { if (q.lone) { q.ok = false; q.est = true; } });
     p.forEach(q => { if (q.hx != null && !q.tap && (q.ok || q.est)) { q.x = q.hx; q.y = q.hy; } });
     const byHands = q => !q.tap && !q.held && Math.hypot(q.x - q.g.x, q.y - q.g.y) < T * 0.3; p.forEach(q => { if (byHands(q)) q.ok = q.est = false; }); // too close to tell club from hands: say nothing
